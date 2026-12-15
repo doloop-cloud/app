@@ -1,0 +1,174 @@
+name: app build
+
+# feat/* · dev push, PR → 이미지 빌드만 검증한다(push 없음, 자격 증명 없음)
+# main 병합       → 한 번 빌드해서 ECR(도쿄) · ACR(한국) 양쪽에 같은 이미지를 push 하고,
+#                   k8s 저장소 dev 브랜치의 이미지 태그를 올린다
+#                   (k8s 의 dev → main PR 을 팀장이 승인하면 Argo CD 가 배포한다)
+on:
+  push:
+    branches: [main, dev, "feat/**"]
+  pull_request:
+    branches: [dev, main]
+    types: [opened, reopened, synchronize]
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+env:
+  # main push(병합)와 수동 실행일 때만 레지스트리에 push 한다
+  PUSH: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    # push 할 때만 environment `release`(main 만 허용)의 자격 증명을 쓴다
+    environment: ${{ (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && 'release' || '' }}
+
+    # 앱 목록. 디렉터리 {앱}/ · ECR/ACR 저장소 {IMAGE_PREFIX}-{앱} · k8s 이미지 이름 {앱} 이 같은 이름으로 대응한다
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [web, was]
+
+    env:
+      APP_DIR: ${{ matrix.app }}
+      IMAGE_NAME: ${{ vars.IMAGE_PREFIX }}-${{ matrix.app }}
+
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      # 아직 Dockerfile 이 없는 앱은 건너뛴다
+      - name: Check Dockerfile
+        id: app
+        run: |
+          if [ -f "$APP_DIR/Dockerfile" ]; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::$APP_DIR/Dockerfile 이 없어 건너뜁니다"
+          fi
+
+      # 태그: 커밋 SHA 7자리. 두 레지스트리에 같은 태그로 올린다
+      - name: Image Tag
+        id: tag
+        run: echo "tag=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+
+      - name: Configure AWS Credentials (OIDC)
+        if: steps.app.outputs.exists == 'true' && env.PUSH == 'true'
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Login to ECR
+        id: ecr
+        if: steps.app.outputs.exists == 'true' && env.PUSH == 'true'
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Azure Login (OIDC)
+        if: steps.app.outputs.exists == 'true' && env.PUSH == 'true'
+        uses: azure/login@v3
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Login to ACR
+        if: steps.app.outputs.exists == 'true' && env.PUSH == 'true'
+        run: az acr login --name "${{ vars.ACR_NAME }}"
+
+      - name: Image Metadata
+        id: meta
+        if: steps.app.outputs.exists == 'true'
+        uses: docker/metadata-action@v6
+        with:
+          images: |
+            ${{ env.PUSH == 'true' && format('{0}/{1}', steps.ecr.outputs.registry, env.IMAGE_NAME) || format('local/{0}', env.IMAGE_NAME) }}
+            ${{ env.PUSH == 'true' && format('{0}.azurecr.io/{1}', vars.ACR_NAME, env.IMAGE_NAME) || '' }}
+          tags: type=sha,prefix=,format=short
+
+      - name: Setup Buildx
+        if: steps.app.outputs.exists == 'true'
+        uses: docker/setup-buildx-action@v4
+
+      # 빌드 캐시는 앱마다 범위(scope)를 나눈다
+      - name: Build and Push
+        if: steps.app.outputs.exists == 'true'
+        uses: docker/build-push-action@v7
+        with:
+          context: ${{ env.APP_DIR }}
+          push: ${{ env.PUSH == 'true' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          provenance: false
+          cache-from: type=gha,scope=${{ matrix.app }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.app }}
+
+  # k8s 저장소 dev 브랜치의 overlay 이미지 태그를 새 태그로 바꾼다
+  # 저장소를 넘어 push 하므로 GitHub App 토큰을 쓴다 (GITHUB_TOKEN 은 다른 저장소에 쓸 수 없다)
+  bump-k8s:
+    needs: build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.K8S_BOT_APP_ID != ''
+    runs-on: ubuntu-latest
+
+    concurrency:
+      group: bump-k8s
+      cancel-in-progress: false
+
+    env:
+      TAG: ${{ needs.build.outputs.tag }}
+      # 태그를 올릴 overlay. 이미지 이름(web · was)이 kustomization.yaml 의 images[].name 과 같아야 한다
+      OVERLAYS: >-
+        apps/petclinic/overlays/korea-prod
+        apps/petclinic/overlays/korea-dev
+        apps/petclinic/overlays/japan-prod
+
+    steps:
+      - name: Create App Token
+        id: token
+        uses: actions/create-github-app-token@v3
+        with:
+          app-id: ${{ vars.K8S_BOT_APP_ID }}
+          private-key: ${{ secrets.K8S_BOT_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: k8s
+
+      - name: Checkout k8s (dev)
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ github.repository_owner }}/k8s
+          ref: dev
+          token: ${{ steps.token.outputs.token }}
+
+      - name: Bump Image Tags
+        run: |
+          for dir in $OVERLAYS; do
+            f="$dir/kustomization.yaml"
+            [ -f "$f" ] || { echo "::warning::$f 없음, 건너뜀"; continue; }
+            for app in web was; do
+              yq -i "(.images[] | select(.name == \"$app\")).newTag = \"$TAG\"" "$f"
+            done
+          done
+          git diff --stat
+
+      - name: Commit and Push
+        env:
+          SOURCE: ${{ github.server_url }}/${{ github.repository }}/commit/${{ github.sha }}
+        run: |
+          git diff --quiet && { echo "변경 없음"; exit 0; }
+          git config user.name "doloop-k8s-bot[bot]"
+          git config user.email "doloop-k8s-bot[bot]@users.noreply.github.com"
+          git commit -am "chore(image): petclinic $TAG" -m "source: $SOURCE"
+          # 그 사이 dev 가 바뀌었으면 다시 받아서 올린다
+          for i in 1 2 3; do
+            git push origin HEAD:dev && exit 0
+            git pull --rebase origin dev
+          done
+          exit 1
