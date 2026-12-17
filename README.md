@@ -20,7 +20,7 @@ app/
 ## 2. 파이프라인
 
 ```text
-feat/<작업> ──push──▶ dev ──PR──▶ main ──병합──▶ 빌드 1번 ─┬─▶ ECR (도쿄)  <IMAGE_PREFIX>-web:<sha7>
+feat/<작업> ──push──▶ dev ──PR──▶ main ──병합──▶ 빌드 1번 ─┬─▶ ECR (서울)  <IMAGE_PREFIX>-web:<sha7>
    빌드 검증            빌드 검증   빌드 검증                 └─▶ ACR (한국)  <IMAGE_PREFIX>-web:<sha7>
                                    + 팀장 승인                          │
                                                                         ▼
@@ -35,14 +35,14 @@ feat/<작업> ──push──▶ dev ──PR──▶ main ──병합──�
 | main push(병합) · 수동 | 빌드 → ECR · ACR push → k8s dev 에 태그 커밋 | environment `release` |
 
 - 태그는 커밋 SHA 7자리다. ECR · ACR 저장소를 IMMUTABLE 로 두면 같은 태그를 덮어쓸 수 없다.
-- 이미지는 한 번 빌드해서 두 레지스트리에 같은 다이제스트로 올린다. 한국과 도쿄가 같은 이미지를 실행한다.
+- 이미지는 한 번 빌드해서 두 레지스트리에 같은 다이제스트로 올린다. Azure(AKS)와 AWS(EKS)가 같은 이미지를 실행한다.
 - 배포도 PR 승인을 거친다. 이미지 태그는 k8s 저장소 **dev** 에 커밋되고, k8s 의 dev → main PR 이 병합되어야 Argo CD 가 반영한다.
 
 ## 3. GitHub 설정
 
 | 종류 | 이름 | 값 |
 |---|---|---|
-| Variable | `AWS_REGION` | `ap-northeast-1` (ECR 리전) |
+| Variable | `AWS_REGION` | `ap-northeast-2` (ECR 리전, 서울) |
 | Variable | `AZURE_TENANT_ID` · `AZURE_SUBSCRIPTION_ID` | |
 | Variable | `ACR_NAME` | ACR 이름(`<ACR_NAME>.azurecr.io`) |
 | Variable | `IMAGE_PREFIX` | `petclinic` → 저장소 `petclinic-web` · `petclinic-was` |

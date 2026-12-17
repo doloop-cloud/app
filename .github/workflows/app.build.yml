@@ -1,7 +1,7 @@
 name: app build
 
 # feat/* · dev push, PR → 이미지 빌드만 검증한다(push 없음, 자격 증명 없음)
-# main 병합       → 한 번 빌드해서 ECR(도쿄) · ACR(한국) 양쪽에 같은 이미지를 push 하고,
+# main 병합       → 한 번 빌드해서 ECR(AWS 서울) · ACR(Azure 한국 중부) 양쪽에 같은 이미지를 push 하고,
 #                   k8s 저장소 dev 브랜치의 이미지 태그를 올린다
 #                   (k8s 의 dev → main PR 을 팀장이 승인하면 Argo CD 가 배포한다)
 on:
@@ -126,9 +126,9 @@ jobs:
       TAG: ${{ needs.build.outputs.tag }}
       # 태그를 올릴 overlay. 이미지 이름(web · was)이 kustomization.yaml 의 images[].name 과 같아야 한다
       OVERLAYS: >-
-        apps/petclinic/overlays/korea-prod
-        apps/petclinic/overlays/korea-dev
-        apps/petclinic/overlays/japan-prod
+        apps/petclinic/overlays/azure-prod
+        apps/petclinic/overlays/azure-dev
+        apps/petclinic/overlays/aws-prod
 
     steps:
       - name: Create App Token
