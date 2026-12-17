@@ -15,7 +15,7 @@ app/
 └── was/                       was 소스 + Dockerfile
 ```
 
-앱을 추가하면 `{앱}/Dockerfile`, `app.build.yml` 의 `matrix.app`, infra `shared` 의 저장소 목록, k8s overlay 의 `images` 에 같은 이름을 넣는다.
+앱을 추가하면 `{앱}/Dockerfile`, `app.build.yml` 의 `matrix.app`, infra `shared` 의 저장소 목록, k8s `apps/petclinic` 차트(values · 템플릿의 앱 목록)에 같은 이름을 넣는다.
 
 ## 2. 파이프라인
 
