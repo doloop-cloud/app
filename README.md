@@ -9,7 +9,6 @@ app/
 ├── .github/
 │   ├── CODEOWNERS
 │   └── workflows/
-│       ├── branch-guard.yml   main PR 은 dev 에서만
 │       └── app.build.yml      빌드 검증 · ECR/ACR push · k8s 이미지 태그 갱신
 ├── web/                       web 소스 + Dockerfile
 └── was/                       was 소스 + Dockerfile
@@ -54,7 +53,7 @@ Ruleset (infra 와 같은 구조):
 
 | 브랜치 | 규칙 |
 |---|---|
-| `main` | PR 필수 · 승인 없음(팀원 누구나 병합) · 필수 체크(`dev-only`, `build (web)`, `build (was)`) · force push · 삭제 금지 |
+| `main` | PR 필수 · 승인 없음(팀원 누구나 병합) · 필수 체크(`build (web)`, `build (was)`) · force push · 삭제 금지 |
 | `dev` | force push · 삭제 금지 (바로 push 가능) |
 
 ## 4. 작업 흐름 (팀원용)
@@ -69,7 +68,7 @@ git push origin HEAD:dev
 ```
 
 1. GitHub 에서 **base: `main` ← compare: `dev`** 로 PR 을 연다 (`gh pr create --base main --head dev`). 이미 열려 있으면 커밋이 자동으로 붙는다
-2. `dev-only` · `build (web)` · `build (was)` 가 성공하면 **Merge** 한다 → 이미지가 ECR · ACR 에 push 된다
+2. `build (web)` · `build (was)` 가 성공하면 **Merge** 한다 → 이미지가 ECR · ACR 에 push 된다
 
 - `git push origin HEAD:dev` 는 지금 브랜치를 원격 dev 로 올린다. 로컬 브랜치 이름과 달라 콜론이 필요하다. 콜론이 싫으면 로컬 `dev` 에서 작업하고 `git push origin dev`
 - push 가 `rejected (non-fast-forward)` 로 거절되면 `git fetch origin && git rebase origin/dev` 후 다시 push 한다. dev · main 은 force push 가 막혀 있다
