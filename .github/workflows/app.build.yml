@@ -111,7 +111,7 @@ jobs:
           cache-from: type=gha,scope=${{ matrix.app }}
           cache-to: type=gha,mode=max,scope=${{ matrix.app }}
 
-  # k8s 저장소 dev 브랜치의 overlay 이미지 태그를 새 태그로 바꾼다
+  # k8s 저장소 dev 브랜치의 Helm values 파일(사이트별) 이미지 태그를 새 태그로 바꾼다
   # 저장소를 넘어 push 하므로 GitHub App 토큰을 쓴다 (GITHUB_TOKEN 은 다른 저장소에 쓸 수 없다)
   bump-k8s:
     needs: build
@@ -124,11 +124,11 @@ jobs:
 
     env:
       TAG: ${{ needs.build.outputs.tag }}
-      # 태그를 올릴 overlay. 이미지 이름(web · was)이 kustomization.yaml 의 images[].name 과 같아야 한다
-      OVERLAYS: >-
-        apps/petclinic/overlays/azure-prod
-        apps/petclinic/overlays/azure-dev
-        apps/petclinic/overlays/aws-prod
+      # 태그를 올릴 사이트 values 파일. 앱 이름(web · was)이 values 의 최상위 키와 같아야 한다 (.web.image.tag)
+      VALUES_FILES: >-
+        apps/petclinic/values-azure-prod.yaml
+        apps/petclinic/values-azure-dev.yaml
+        apps/petclinic/values-aws-prod.yaml
 
     steps:
       - name: Create App Token
@@ -149,11 +149,10 @@ jobs:
 
       - name: Bump Image Tags
         run: |
-          for dir in $OVERLAYS; do
-            f="$dir/kustomization.yaml"
+          for f in $VALUES_FILES; do
             [ -f "$f" ] || { echo "::warning::$f 없음, 건너뜀"; continue; }
             for app in web was; do
-              yq -i "(.images[] | select(.name == \"$app\")).newTag = \"$TAG\"" "$f"
+              yq -i ".$app.image.tag = \"$TAG\"" "$f"
             done
           done
           git diff --stat
