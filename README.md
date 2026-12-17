@@ -20,9 +20,9 @@ app/
 ## 2. 파이프라인
 
 ```text
-feat/<작업> ──push──▶ dev ──PR──▶ main ──병합──▶ 빌드 1번 ─┬─▶ ECR (서울)  <IMAGE_PREFIX>-web:<sha7>
-   빌드 검증            빌드 검증   빌드 검증                 └─▶ ACR (한국)  <IMAGE_PREFIX>-web:<sha7>
-                                   + 팀장 승인                          │
+feat/<작업> ──PR──▶ dev ──PR──▶ main ──병합──▶   빌드 1번 ─┬─▶ ECR (서울)  <IMAGE_PREFIX>-web:<sha7>
+   빌드 검증         빌드 검증   빌드 검증                   └─▶ ACR (한국)  <IMAGE_PREFIX>-web:<sha7>
+                     (누구나 병합) + 팀장 승인                          │
                                                                         ▼
                                               k8s 저장소 dev 브랜치에 태그 커밋 (bump-k8s)
                                                                         │
@@ -50,4 +50,25 @@ feat/<작업> ──push──▶ dev ──PR──▶ main ──병합──�
 | Secret | `K8S_BOT_PRIVATE_KEY` | 위 GitHub App 의 private key |
 | Environment `release` (배포 브랜치 `main` 만) | `AWS_ROLE_ARN` · `AZURE_CLIENT_ID` | infra global 이 만든 이미지 push 용 역할 · 관리 ID |
 
-Ruleset 은 infra 와 같다. main 의 필수 체크는 `branch guard / dev-only`, `app build / build (web)`, `app build / build (was)` 이다.
+Ruleset (infra 와 같은 구조):
+
+| 브랜치 | 규칙 |
+|---|---|
+| `main` | PR 필수 · 승인 1 · Code Owner 리뷰 필수 · 필수 체크(`dev-only`, `build (web)`, `build (was)`) · force push · 삭제 금지 |
+| `dev` | PR 필수 · 승인 없음(팀원 누구나 병합) · 필수 체크(`build (web)`, `build (was)`) · force push · 삭제 금지 |
+
+## 4. 작업 흐름 (팀원용)
+
+```bash
+git fetch origin
+git switch -c feat/<작업> origin/dev
+# 작업 · 커밋
+git push -u origin feat/<작업>
+```
+
+1. GitHub 에서 **base: `dev` ← compare: `feat/<작업>`** 로 PR 을 연다 (`gh pr create --base dev`)
+2. `build (web)` · `build (was)` 가 성공하면 본인이 **Merge** 한다. 실패하면 고쳐서 같은 브랜치에 다시 push 한다
+3. `dev → main` PR 을 연다(이미 열려 있으면 커밋이 자동으로 붙는다). 팀장 승인 후 병합되면 이미지가 ECR · ACR 에 push 된다
+
+- dev 에 바로 push(`git push origin dev`, `git push origin HEAD:dev`)하면 ruleset 에 막힌다
+- dev 가 바뀌어 충돌하면 `git fetch origin && git rebase origin/dev` 후 `git push --force-with-lease` (자기 feat 브랜치만)
