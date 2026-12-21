@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#e9edf2">
+<title>Petclinic</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Black+Han+Sans&family=IBM+Plex+Sans+KR:wght@400;500;700&display=swap">
+<link rel="stylesheet" href="style.css">
+<script src="app.js" defer></script>
+<script src="views.js" defer></script>
+</head>
+<body>
+<div class="layout">
+  <aside class="sidebar">
+    <div class="brand"><span class="brand-icon" aria-hidden="true">P</span><strong>Petclinic</strong></div>
+    <nav aria-label="주요 메뉴">
+      <a href="#today" data-nav="today">오늘</a>
+      <a href="#routines" data-nav="routines">매일 루틴</a>
+      <a href="#live" data-nav="live">방송 알리미</a>
+    </nav>
+  </aside>
+
+  <div class="main-area">
+    <header class="topbar">
+      <span id="currentUser"></span>
+      <button class="btn subtle" id="openSettings" type="button" aria-haspopup="dialog" aria-controls="settingsModal">설정</button>
+      <button id="logoutButton" class="btn subtle" type="button">로그아웃</button>
+    </header>
+
+    <main class="content">
+      <div class="intro">
+        <p class="intro-label">오늘</p>
+        <h1 id="introDate"></h1>
+      </div>
+
+      <div class="view view-today" data-view="today">
+        <div class="main-column">
+          <section class="panel calendar-panel" id="calendar" aria-labelledby="calendarTitle">
+            <div class="panel-heading">
+              <h2 id="calendarTitle" class="visually-hidden">월간 캘린더</h2>
+              <strong id="monthTitle" class="month-title"></strong>
+              <div class="calendar-nav">
+                <button id="previousMonth" class="icon-button" type="button" aria-label="이전 달">‹</button>
+                <button id="nextMonth" class="icon-button" type="button" aria-label="다음 달">›</button>
+                <button id="todayBtn" class="btn subtle" type="button">오늘</button>
+              </div>
+            </div>
+            <div class="calendar-weekdays" aria-hidden="true"><span>일</span><span>월</span><span>화</span><span>수</span><span>목</span><span>금</span><span>토</span></div>
+            <div id="calendarGrid" class="calendar-grid" aria-label="월간 달력"></div>
+          </section>
+
+          <section class="panel schedule-panel" aria-labelledby="scheduleTitle">
+            <div class="panel-heading">
+              <div>
+                <h2 id="scheduleTitle" tabindex="-1">일정</h2>
+                <p id="selectedLabel"></p>
+              </div>
+              <div class="schedule-heading-actions">
+                <span id="scheduleCount" class="count-badge"></span>
+                <button class="btn primary" id="addSchedule" type="button">일정 추가</button>
+              </div>
+            </div>
+            <div id="schedules" aria-live="polite"><div class="empty">일정을 불러오는 중이에요.</div></div>
+          </section>
+        </div>
+        <div class="side-column" data-slot="today">
+          <section class="panel quest-panel" id="quests-panel" aria-labelledby="questTitle">
+            <div class="panel-heading">
+              <div>
+                <h2 id="questTitle">매일 루틴</h2>
+                <p id="questDate"></p>
+              </div>
+              <div class="quest-score"><strong id="questCount">—</strong><small id="questSummary"></small></div>
+            </div>
+            <div id="questProgress" class="routine-track" aria-hidden="true"></div>
+            <div id="quests" aria-live="polite"><div class="empty">루틴을 불러오는 중이에요.</div></div>
+            <details class="add-details">
+              <summary>루틴 추가</summary>
+              <form id="questForm" class="form-stack">
+                <label>시간대<select name="game" required><option>아침</option><option>오후</option><option>저녁</option><option>자기 전</option><option>언제든</option></select></label>
+                <label>할 일<input name="title" maxlength="120" placeholder="예: 물 한 잔 마시기" required></label>
+                <button class="btn primary">루틴 추가</button>
+              </form>
+            </details>
+          </section>
+
+          <section class="panel channel-panel" id="channels-panel" aria-labelledby="channelTitle">
+            <div class="panel-heading">
+              <div>
+                <h2 id="channelTitle">방송 알리미</h2>
+                <p>등록한 채널의 방송을 일정에 넣어드려요.</p>
+              </div>
+            </div>
+            <div class="monitor-box" id="monitorBox" hidden><span class="monitor-dot" aria-hidden="true"></span><p id="monitor">상태를 확인하는 중이에요.</p></div>
+            <div id="channels" aria-live="polite"><div class="empty">채널을 불러오는 중이에요.</div></div>
+            <details class="add-details">
+              <summary>채널 등록</summary>
+              <form id="channelSearchForm" class="form-stack">
+                <label>방송인 이름으로 검색<input name="query" maxlength="50" placeholder="방송인 이름" required></label>
+                <button class="btn primary">검색</button>
+              </form>
+              <div id="channelSearchResults" aria-live="polite"></div>
+              <details class="manual-channel">
+                <summary>채널 ID 직접 입력</summary>
+                <form id="channelForm" class="form-stack">
+                  <label>방송인 이름<input name="name" maxlength="100" required></label>
+                  <label>채널 ID<input name="channelId" maxlength="64" placeholder="채널 주소의 마지막 부분" required></label>
+                  <button class="btn subtle">직접 등록</button>
+                </form>
+              </details>
+            </details>
+          </section>
+        </div>
+      </div>
+
+      <div class="view view-routines" data-view="routines" hidden>
+        <div data-slot="routines"></div>
+          <section class="panel history-panel" aria-labelledby="historyTitle">
+            <div class="panel-heading">
+              <div>
+                <h2 id="historyTitle">지난 5주</h2>
+                <p>루틴을 많이 끝낸 날일수록 진하게 칠해져요.</p>
+              </div>
+            </div>
+            <div class="calendar-weekdays" aria-hidden="true"><span>일</span><span>월</span><span>화</span><span>수</span><span>목</span><span>금</span><span>토</span></div>
+            <div id="routineHistory" class="history-grid"></div>
+            <div class="history-legend" aria-hidden="true"><span>적게</span><i class="h-cell l1"></i><i class="h-cell l2"></i><i class="h-cell l3"></i><i class="h-cell l4"></i><span>모두 완료</span></div>
+            <h3 class="history-subtitle">루틴별 기록</h3>
+            <div id="routineStats" aria-live="polite"></div>
+          </section>
+      </div>
+
+      <div class="view view-channels" data-view="live" hidden>
+        <div data-slot="live"></div>
+        <div class="main-column">
+          <section class="panel now-panel" aria-labelledby="nowTitle">
+            <div class="panel-heading">
+              <div>
+                <h2 id="nowTitle">지금 방송 중</h2>
+                <p>등록한 채널을 5분마다 확인해요.</p>
+              </div>
+            </div>
+            <div id="liveNow" class="now-grid" aria-live="polite"><div class="empty">방송 상태를 불러오는 중이에요.</div></div>
+          </section>
+
+          <section class="panel live-panel" aria-labelledby="liveTitle">
+            <div class="panel-heading">
+              <div>
+                <h2 id="liveTitle">감지된 방송</h2>
+                <p>등록한 채널에서 감지해 일정에 넣은 방송이에요. 최근 100개까지 보여요.</p>
+              </div>
+            </div>
+            <div id="liveHistory" aria-live="polite"><div class="empty">방송 기록을 불러오는 중이에요.</div></div>
+          </section>
+        </div>
+      </div>
+    </main>
+  </div>
+</div>
+
+<dialog id="modal" aria-labelledby="modalTitle">
+  <form id="scheduleForm" class="form-stack">
+    <div class="modal-header">
+      <h2 id="modalTitle">일정 추가</h2>
+      <button type="button" id="closeModal" class="icon-button" aria-label="닫기">×</button>
+    </div>
+    <input type="hidden" name="id">
+    <label>제목 <span class="required" aria-hidden="true">*</span><input name="title" maxlength="120" required></label>
+    <label>메모<textarea name="description" maxlength="1000" rows="3"></textarea></label>
+    <label>날짜 <span class="required" aria-hidden="true">*</span><input name="date" type="date" required></label>
+    <div class="time-fields">
+      <label>시작 <span class="required" aria-hidden="true">*</span><input name="startTime" type="time" required></label>
+      <label>종료 <span class="required" aria-hidden="true">*</span><input name="endTime" type="time" required></label>
+    </div>
+    <label>상태<select name="status"><option>예정</option><option>진행중</option><option>완료</option></select></label>
+    <div id="formError" class="form-error" role="alert"></div>
+    <div class="modal-actions">
+      <button type="button" class="btn subtle" id="cancelModal">취소</button>
+      <button class="btn primary" id="saveSchedule">일정 저장</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="settingsModal" aria-labelledby="settingsTitle" aria-describedby="settingsDescription">
+  <div class="modal-header">
+    <h2 id="settingsTitle">설정</h2>
+    <button type="button" id="closeSettings" class="icon-button" aria-label="설정 닫기">×</button>
+  </div>
+  <p id="settingsDescription" class="settings-intro">새 방송 일정이 감지되면 브라우저 알림으로 알려드려요.</p>
+  <section class="settings-section" aria-labelledby="notificationTitle">
+    <div class="settings-section-heading">
+      <h3 id="notificationTitle">브라우저 알림</h3>
+      <span class="settings-status" id="notificationStatus" role="status" aria-live="polite">확인 중</span>
+    </div>
+    <p id="notificationHelp" class="settings-help"></p>
+    <button type="button" id="enableNotifications" class="btn primary">브라우저 알림 허용</button>
+    <p id="notificationError" class="form-error" role="alert"></p>
+    <p class="settings-note">로그인한 상태로 이 페이지가 열려 있어야 해요. 오늘 새로 감지된 방송을 약 1분 간격으로 확인하며, 페이지를 처음 열기 전에 추가된 일정은 알리지 않아요.</p>
+  </section>
+  <div class="modal-actions"><button type="button" id="doneSettings" class="btn subtle">닫기</button></div>
+</dialog>
+
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+</body>
+</html>

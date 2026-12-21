@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#e9edf2">
+<title>로그인 - Petclinic</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Black+Han+Sans&family=IBM+Plex+Sans+KR:wght@400;500;700&display=swap">
+<link rel="stylesheet" href="style.css">
+<script src="login.js" defer></script>
+</head>
+<body class="auth-page">
+<main class="auth-card">
+  <h1 class="auth-brand"><span>Petclinic</span></h1>
+  <p>일정, 매일 루틴, 방송을 하루 한 장에 정리해요.</p>
+  <div class="auth-tabs">
+    <button id="loginTab" type="button" aria-pressed="true">로그인</button>
+    <button id="registerTab" type="button" aria-pressed="false">회원가입</button>
+  </div>
+  <form id="authForm" class="form-stack">
+    <label>아이디<input name="username" autocomplete="username" minlength="4" maxlength="30" required placeholder="영문, 숫자, 밑줄 4~30자"></label>
+    <label>비밀번호<input name="password" type="password" autocomplete="current-password" minlength="10" required placeholder="10자 이상"></label>
+    <label id="confirmLabel" hidden>비밀번호 확인<input name="confirmPassword" type="password" autocomplete="new-password"></label>
+    <p id="authMessage" role="alert" aria-live="polite"></p>
+    <button class="btn primary" id="authSubmit" type="submit">로그인</button>
+  </form>
+  <p class="fine-print">비밀번호 찾기는 아직 지원하지 않아요.</p>
+</main>
+</body>
+</html>

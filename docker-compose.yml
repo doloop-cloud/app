@@ -1,0 +1,42 @@
+name: petclinic
+services:
+  db:
+    image: mysql:8.4
+    environment:
+      MYSQL_DATABASE: ${DB_NAME:-schedule}
+      MYSQL_USER: ${DB_USER:-schedule}
+      MYSQL_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env}
+      MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:?Set DB_ROOT_PASSWORD in .env}
+      TZ: Asia/Seoul
+    volumes:
+      - mysql_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -u root -p$$MYSQL_ROOT_PASSWORD --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+  was:
+    build: ./was
+    environment:
+      DB_HOST: db
+      DB_PORT: 3306
+      DB_NAME: ${DB_NAME:-schedule}
+      DB_USER: ${DB_USER:-schedule}
+      DB_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env}
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      CHZZK_CLIENT_ID: ${CHZZK_CLIENT_ID:-}
+      CHZZK_CLIENT_SECRET: ${CHZZK_CLIENT_SECRET:-}
+      TZ: Asia/Seoul
+    depends_on:
+      db:
+        condition: service_healthy
+  web:
+    build: ./web
+    environment:
+      WAS_ORIGIN: http://was:8080
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      - was
+volumes:
+  mysql_data:
