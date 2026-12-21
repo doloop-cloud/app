@@ -185,8 +185,9 @@ jobs:
           ACR: ${{ vars.ACR_NAME }}
         run: |
           targets=""
-          ecr_digest=$(aws ecr describe-images --repository-name "$IMAGE_NAME" --image-ids imageTag="$TAG" \
-            --query 'imageDetails[0].imageDigest' --output text 2>/dev/null || true)
+          # push 역할에 ecr:DescribeImages 가 없으므로 BatchGetImage 로 조회한다. 태그가 없으면 None 이 나온다
+          ecr_digest=$(aws ecr batch-get-image --repository-name "$IMAGE_NAME" --image-ids imageTag="$TAG" \
+            --query 'images[0].imageId.imageDigest' --output text) || { echo "::error::ECR 조회 실패"; exit 1; }
           acr_digest=$(az acr manifest show-metadata --registry "$ACR" --name "$IMAGE_NAME:$TAG" \
             --query digest --output tsv 2>/dev/null || true)
           for pair in "ECR|$ecr_digest|$ECR/$IMAGE_NAME:$TAG" "ACR|$acr_digest|$ACR.azurecr.io/$IMAGE_NAME:$TAG"; do
