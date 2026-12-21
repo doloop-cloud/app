@@ -140,6 +140,9 @@ jobs:
       # dev 브랜치에 바로 커밋하는 사이트 values
       DEV_VALUES: >-
         apps/petclinic/values-azure-dev.yaml
+      # 태그 줄만 바꾸는 sed 식. 최상위 키 {앱}: 부터 다음 최상위 키 전까지에서 "  tag: ..." 줄의 값만 바꾼다
+      # yq 는 파일을 다시 써서 빈 줄이 사라지고, 같은 파일을 바꾸는 web · was PR 이 서로 충돌한다
+      TAG_SED: '/^${{ matrix.app }}:/,/^[^[:space:]#]/ s|^([[:space:]]+tag:).*|\1 ${{ needs.build.outputs.tag }}|'
 
     steps:
       - name: Create App Token
@@ -172,7 +175,7 @@ jobs:
         run: |
           for f in $PROD_VALUES; do
             [ -f "$f" ] || { echo "::warning::$f 없음, 건너뜀"; continue; }
-            yq -i ".${APP}.image.tag = \"${TAG}\"" "$f"
+            sed -i -E "$TAG_SED" "$f"
           done
           git diff
 
@@ -208,7 +211,7 @@ jobs:
           git switch -C dev origin/dev
           for f in $DEV_VALUES; do
             [ -f "$f" ] || { echo "::warning::$f 없음, 건너뜀"; continue; }
-            yq -i ".${APP}.image.tag = \"${TAG}\"" "$f"
+            sed -i -E "$TAG_SED" "$f"
           done
           git diff --quiet && { echo "dev 의 ${APP} 이미지 태그가 이미 ${TAG} 이다"; exit 0; }
           git commit -am "deploy(dev): ${APP} 이미지 ${TAG}" -m "source: ${SOURCE}"
