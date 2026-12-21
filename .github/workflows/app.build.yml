@@ -4,8 +4,9 @@ name: app build
 # main 병합       → 한 번 빌드해서 ECR(AWS 서울) · ACR(Azure 한국 중부) 양쪽에 같은 이미지를 push 하고,
 #                   앱마다 k8s 저장소에 이미지 태그 변경 PR(→ main)을 만든다 (manifest)
 #                   (그 PR 을 사람이 검토 · 병합하면 Argo CD 가 배포한다. 배포 승인 = PR 병합)
-# 바뀐 앱만 빌드한다 (changes). {앱}/ 이 바뀌지 않은 앱은 빌드 · push · PR 을 하지 않는다
-#   소스가 같아도 이미지 digest 는 빌드마다 달라지므로(created · revision 라벨), 빌드 자체를 건너뛰어 불필요한 배포를 막는다
+# 이미지 태그는 이미지 digest 의 앞 7자리다. 빌드를 재현 가능하게 만들어(라벨 · 파일 시각 · jar 시각 · 베이스 이미지 고정)
+#   소스가 같으면 digest · 태그가 같다 → 레지스트리에 이미 있으면 push 하지 않고, k8s 태그도 바뀌지 않아 배포가 생기지 않는다
+# 바뀐 앱만 빌드한다 (changes). {앱}/ 이 바뀌지 않은 앱은 빌드 · push · PR 을 하지 않는다 (빌드 시간 절약)
 #   이 워크플로 파일만 바뀌면: PR · dev · feat 에서는 모든 앱을 빌드해 검증하고, main 에서는 아무 앱도 빌드하지 않는다
 #   수동 실행은 모든 앱을 빌드 · push 한다 (manifest 는 main push 에서만)
 on:
@@ -85,9 +86,9 @@ jobs:
     env:
       APP_DIR: ${{ matrix.app }}
       IMAGE_NAME: ${{ vars.IMAGE_PREFIX }}-${{ matrix.app }}
-
-    outputs:
-      tag: ${{ steps.tag.outputs.tag }}
+      # 재현 가능한 빌드: 이미지 config 의 created · 레이어 파일 시각 · jar 안 파일 시각을 이 값으로 고정한다
+      # 커밋 시각이 아니라 상수라서, 소스 내용이 같으면 언제 어느 커밋에서 빌드해도 digest 가 같다 (315532802 = 1980-01-01)
+      SOURCE_DATE_EPOCH: "315532802"
 
     steps:
       - name: Checkout
@@ -108,11 +109,6 @@ jobs:
             echo "exists=false" >> "$GITHUB_OUTPUT"
             echo "::notice::$APP_DIR/Dockerfile 이 없어 건너뜁니다"
           fi
-
-      # 태그: 커밋 SHA 7자리. 두 레지스트리에 같은 태그로 올린다
-      - name: Image Tag
-        id: tag
-        run: echo "tag=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
 
       - name: Configure AWS Credentials (OIDC)
         if: steps.app.outputs.exists == 'true' && env.PUSH == 'true'
@@ -138,32 +134,113 @@ jobs:
         if: steps.app.outputs.exists == 'true' && env.PUSH == 'true'
         run: az acr login --name "${{ vars.ACR_NAME }}"
 
-      - name: Image Metadata
-        id: meta
-        if: steps.app.outputs.exists == 'true'
-        uses: docker/metadata-action@v6
-        with:
-          images: |
-            ${{ env.PUSH == 'true' && format('{0}/{1}', steps.ecr.outputs.registry, env.IMAGE_NAME) || format('local/{0}', env.IMAGE_NAME) }}
-            ${{ env.PUSH == 'true' && format('{0}.azurecr.io/{1}', vars.ACR_NAME, env.IMAGE_NAME) || '' }}
-          tags: type=sha,prefix=,format=short
-
       - name: Setup Buildx
         if: steps.app.outputs.exists == 'true'
         uses: docker/setup-buildx-action@v4
 
-      # 빌드 캐시는 앱마다 범위(scope)를 나눈다
-      - name: Build and Push
+      # 1) push 없이 빌드해서 이미지 digest 를 얻는다
+      #    재현 가능한 빌드라 같은 소스면 같은 digest 가 나온다
+      #    - 라벨: 빌드마다 바뀌는 created · revision · version 을 넣지 않는다 (source · title 만)
+      #    - rewrite-timestamp: 레이어 안 파일 시각을 SOURCE_DATE_EPOCH 로 바꾼다
+      #    - build-arg SOURCE_DATE_EPOCH: was 의 jar 안 파일 시각 (Dockerfile 의 project.build.outputTimestamp)
+      #    - 베이스 이미지는 Dockerfile 에서 digest 로 고정한다
+      #    빌드 캐시는 앱마다 범위(scope)를 나눈다
+      - name: Build
+        id: build
         if: steps.app.outputs.exists == 'true'
         uses: docker/build-push-action@v7
         with:
           context: ${{ env.APP_DIR }}
-          push: ${{ env.PUSH == 'true' }}
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
+          outputs: type=image,name=local/${{ env.IMAGE_NAME }},push=false,rewrite-timestamp=true
+          build-args: SOURCE_DATE_EPOCH=${{ env.SOURCE_DATE_EPOCH }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.title=${{ env.IMAGE_NAME }}
           provenance: false
+          sbom: false
           cache-from: type=gha,scope=${{ matrix.app }}
           cache-to: type=gha,mode=max,scope=${{ matrix.app }}
+
+      # 태그: 이미지 digest(sha256:...)의 앞 7자리. 소스가 같으면 태그도 같으므로 k8s 태그가 바뀌지 않아 배포가 생기지 않는다
+      - name: Image Tag
+        id: tag
+        if: steps.app.outputs.exists == 'true'
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          [ -n "$DIGEST" ] || { echo "::error::digest 를 얻지 못했다"; exit 1; }
+          hex="${DIGEST#sha256:}"
+          echo "tag=${hex::7}" | tee -a "$GITHUB_OUTPUT"
+          echo "::notice::${IMAGE_NAME} ${DIGEST} → 태그 ${hex::7}"
+
+      # 2) 레지스트리마다 그 태그가 이미 있는지 본다. 있으면 같은 이미지라 push 하지 않는다 (저장소가 IMMUTABLE 이라 덮어쓰기도 안 된다)
+      #    태그는 있는데 digest 가 다르면(7자리 충돌) 실패시킨다
+      - name: Check Registries
+        id: registry
+        if: steps.app.outputs.exists == 'true' && env.PUSH == 'true'
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+          ECR: ${{ steps.ecr.outputs.registry }}
+          ACR: ${{ vars.ACR_NAME }}
+        run: |
+          targets=""
+          ecr_digest=$(aws ecr describe-images --repository-name "$IMAGE_NAME" --image-ids imageTag="$TAG" \
+            --query 'imageDetails[0].imageDigest' --output text 2>/dev/null || true)
+          acr_digest=$(az acr manifest show-metadata --registry "$ACR" --name "$IMAGE_NAME:$TAG" \
+            --query digest --output tsv 2>/dev/null || true)
+          for pair in "ECR|$ecr_digest|$ECR/$IMAGE_NAME:$TAG" "ACR|$acr_digest|$ACR.azurecr.io/$IMAGE_NAME:$TAG"; do
+            IFS='|' read -r name found ref <<< "$pair"
+            if [ -z "$found" ] || [ "$found" = "None" ]; then
+              targets="${targets:+$targets,}$ref"
+            elif [ "$found" = "$DIGEST" ]; then
+              echo "::notice::$name 에 $IMAGE_NAME:$TAG 가 이미 있다 (같은 digest) → push 하지 않는다"
+            else
+              echo "::error::$name 의 $IMAGE_NAME:$TAG 는 다른 digest($found)다. 이번 빌드 $DIGEST"; exit 1
+            fi
+          done
+          echo "targets=$targets" | tee -a "$GITHUB_OUTPUT"
+
+      # 3) 태그가 없는 레지스트리에만 push 한다. 같은 빌더 캐시로 다시 빌드하므로 빠르고, 같은 digest 가 나와야 한다
+      - name: Push
+        id: push
+        if: steps.registry.outputs.targets != ''
+        uses: docker/build-push-action@v7
+        with:
+          context: ${{ env.APP_DIR }}
+          outputs: type=image,"name=${{ steps.registry.outputs.targets }}",push=true,rewrite-timestamp=true
+          build-args: SOURCE_DATE_EPOCH=${{ env.SOURCE_DATE_EPOCH }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.title=${{ env.IMAGE_NAME }}
+          provenance: false
+          sbom: false
+          cache-from: type=gha,scope=${{ matrix.app }}
+
+      - name: Verify Digest
+        if: steps.registry.outputs.targets != ''
+        env:
+          BUILT: ${{ steps.build.outputs.digest }}
+          PUSHED: ${{ steps.push.outputs.digest }}
+        run: |
+          if [ "$BUILT" != "$PUSHED" ]; then
+            echo "::error::push 한 digest($PUSHED)가 처음 빌드한 digest($BUILT)와 다르다. 빌드가 재현되지 않는다"; exit 1
+          fi
+
+      # manifest 작업이 앱별 태그를 읽는다 (matrix 작업의 outputs 는 앱마다 구분되지 않아 artifact 로 넘긴다)
+      - name: Save Image Tag
+        if: steps.app.outputs.exists == 'true' && env.PUSH == 'true'
+        run: |
+          mkdir -p image-tag
+          printf '%s\n%s\n' "${{ steps.tag.outputs.tag }}" "${{ steps.build.outputs.digest }}" > image-tag/${{ matrix.app }}
+
+      - name: Upload Image Tag
+        if: steps.app.outputs.exists == 'true' && env.PUSH == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: image-tag-${{ matrix.app }}
+          path: image-tag/${{ matrix.app }}
+          retention-days: 7
 
   # 앱마다 k8s 저장소에 이미지 태그 변경 PR(→ main)을 만든다. 병합하면 Argo CD 가 배포한다
   #   prod 사이트(main 을 따라가는 Application): PR 로 올린다 → 사람이 diff 를 보고 병합하는 것이 배포 승인이다
@@ -183,8 +260,6 @@ jobs:
 
     env:
       APP: ${{ matrix.app }}
-      # build 작업의 이미지 태그(커밋 SHA 7자리)
-      TAG: ${{ needs.build.outputs.tag }}
       K8S_REPO: ${{ github.repository_owner }}/k8s
       SOURCE: ${{ github.server_url }}/${{ github.repository }}/commit/${{ github.sha }}
       # main PR 로 올리는 사이트 values. 앱 이름(web · was)이 values 의 최상위 키와 같아야 한다 (.web.image.tag)
@@ -194,11 +269,27 @@ jobs:
       # dev 브랜치에 바로 커밋하는 사이트 values
       DEV_VALUES: >-
         apps/petclinic/values-azure-dev.yaml
-      # 태그 줄만 바꾸는 sed 식. 최상위 키 {앱}: 부터 다음 최상위 키 전까지에서 "  tag: ..." 줄의 값만 바꾼다
-      # yq 는 파일을 다시 써서 빈 줄이 사라지고, 같은 파일을 바꾸는 web · was PR 이 서로 충돌한다
-      TAG_SED: '/^${{ matrix.app }}:/,/^[^[:space:]#]/ s|^([[:space:]]+tag:).*|\1 ${{ needs.build.outputs.tag }}|'
 
     steps:
+      # build 작업이 남긴 이 앱의 이미지 태그(digest 앞 7자리)와 digest
+      - name: Download Image Tag
+        uses: actions/download-artifact@v8
+        with:
+          name: image-tag-${{ matrix.app }}
+          path: image-tag
+
+      # 태그 줄만 바꾸는 sed 식. 최상위 키 {앱}: 부터 다음 최상위 키 전까지에서 "  tag: ..." 줄의 값만 바꾼다
+      # yq 는 파일을 다시 써서 빈 줄이 사라지고, 같은 파일을 바꾸는 web · was PR 이 서로 충돌한다
+      - name: Read Image Tag
+        run: |
+          TAG=$(sed -n 1p "image-tag/$APP")
+          DIGEST=$(sed -n 2p "image-tag/$APP")
+          echo "TAG=$TAG" >> "$GITHUB_ENV"
+          echo "DIGEST=$DIGEST" >> "$GITHUB_ENV"
+          echo "TAG_SED=/^${APP}:/,/^[^[:space:]#]/ s|^([[:space:]]+tag:).*|\\1 ${TAG}|" >> "$GITHUB_ENV"
+          echo "$APP → $TAG ($DIGEST)"
+          rm -rf image-tag
+
       - name: Create App Token
         id: token
         uses: actions/create-github-app-token@v3
@@ -240,7 +331,7 @@ jobs:
           fi
 
           BRANCH="deploy/${APP}-${TAG}"
-          # 재실행이면 브랜치가 이미 있다. 같은 커밋 SHA 라 내용도 같으므로 push 를 건너뛴다
+          # 재실행이면 브랜치가 이미 있다. 같은 태그(digest)라 내용도 같으므로 push 를 건너뛴다
           if git ls-remote --exit-code --heads origin "$BRANCH" > /dev/null; then
             echo "브랜치 $BRANCH 가 이미 있다"
           else
@@ -255,7 +346,7 @@ jobs:
           fi
           gh pr create -R "$K8S_REPO" --base main --head "$BRANCH" \
             --title "deploy: ${APP} 이미지 ${TAG}" \
-            --body "app build(${SOURCE})가 push 한 이미지로 \`.${APP}.image.tag\` 를 \`${TAG}\` 로 바꾼다 (${PROD_VALUES}). 병합하면 Argo CD 가 배포한다."
+            --body "app build(${SOURCE})가 push 한 이미지로 \`.${APP}.image.tag\` 를 \`${TAG}\` 로 바꾼다 (${PROD_VALUES}). 이미지 digest \`${DIGEST}\`. 병합하면 Argo CD 가 배포한다."
 
       # dev: dev 브랜치에 바로 커밋한다. web · was 작업이 동시에 push 하므로 거절되면 다시 받아서 올린다
       - name: Commit to dev (dev site)
