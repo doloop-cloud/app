@@ -2,8 +2,8 @@ name: app build
 
 # feat/* · dev push, PR → 이미지 빌드만 검증한다(push 없음, 자격 증명 없음)
 # main 병합       → 한 번 빌드해서 ECR(AWS 서울) · ACR(Azure 한국 중부) 양쪽에 같은 이미지를 push 하고,
-#                   k8s 저장소 dev 브랜치의 이미지 태그를 올린다
-#                   (k8s 의 dev → main PR 을 팀장이 승인하면 Argo CD 가 배포한다)
+#                   앱마다 k8s 저장소에 이미지 태그 변경 PR(→ main)을 만든다 (manifest)
+#                   (그 PR 을 사람이 검토 · 병합하면 Argo CD 가 배포한다. 배포 승인 = PR 병합)
 on:
   push:
     branches: [main, dev, "feat/**"]
@@ -111,24 +111,35 @@ jobs:
           cache-from: type=gha,scope=${{ matrix.app }}
           cache-to: type=gha,mode=max,scope=${{ matrix.app }}
 
-  # k8s 저장소 dev 브랜치의 Helm values 파일(사이트별) 이미지 태그를 새 태그로 바꾼다
-  # 저장소를 넘어 push 하므로 GitHub App 토큰을 쓴다 (GITHUB_TOKEN 은 다른 저장소에 쓸 수 없다)
-  bump-k8s:
+  # 앱마다 k8s 저장소에 이미지 태그 변경 PR(→ main)을 만든다. 병합하면 Argo CD 가 배포한다
+  #   prod 사이트(main 을 따라가는 Application): PR 로 올린다 → 사람이 diff 를 보고 병합하는 것이 배포 승인이다
+  #   dev 사이트(petclinic-dev, k8s dev 브랜치를 따라감): dev 브랜치에 바로 커밋한다 → main 승인 전에 dev 에 먼저 배포된다
+  # 저장소를 넘어 push · PR 생성을 하므로 GitHub App 토큰을 쓴다 (GITHUB_TOKEN 은 다른 저장소에 쓸 수 없다)
+  #   App 권한: Contents · Pull requests 읽기/쓰기, k8s 저장소에 설치
+  manifest:
     needs: build
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.K8S_BOT_APP_ID != ''
     runs-on: ubuntu-latest
 
-    concurrency:
-      group: bump-k8s
-      cancel-in-progress: false
+    # build 와 같은 앱 목록. 앱마다 PR 을 따로 만들어 따로 검토 · 병합 · 되돌리기를 할 수 있다
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [web, was]
 
     env:
+      APP: ${{ matrix.app }}
+      # build 작업의 이미지 태그(커밋 SHA 7자리)
       TAG: ${{ needs.build.outputs.tag }}
-      # 태그를 올릴 사이트 values 파일. 앱 이름(web · was)이 values 의 최상위 키와 같아야 한다 (.web.image.tag)
-      VALUES_FILES: >-
+      K8S_REPO: ${{ github.repository_owner }}/k8s
+      SOURCE: ${{ github.server_url }}/${{ github.repository }}/commit/${{ github.sha }}
+      # main PR 로 올리는 사이트 values. 앱 이름(web · was)이 values 의 최상위 키와 같아야 한다 (.web.image.tag)
+      PROD_VALUES: >-
         apps/petclinic/values-azure-prod.yaml
-        apps/petclinic/values-azure-dev.yaml
         apps/petclinic/values-aws-prod.yaml
+      # dev 브랜치에 바로 커밋하는 사이트 values
+      DEV_VALUES: >-
+        apps/petclinic/values-azure-dev.yaml
 
     steps:
       - name: Create App Token
@@ -140,32 +151,67 @@ jobs:
           owner: ${{ github.repository_owner }}
           repositories: k8s
 
-      - name: Checkout k8s (dev)
+      - name: Checkout k8s
         uses: actions/checkout@v7
         with:
-          repository: ${{ github.repository_owner }}/k8s
-          ref: dev
+          repository: ${{ env.K8S_REPO }}
+          ref: main
           token: ${{ steps.token.outputs.token }}
+          # dev 브랜치도 쓰므로 전체 이력을 받는다
+          fetch-depth: 0
 
-      - name: Bump Image Tags
+      - name: Git Identity
         run: |
-          for f in $VALUES_FILES; do
-            [ -f "$f" ] || { echo "::warning::$f 없음, 건너뜀"; continue; }
-            for app in web was; do
-              yq -i ".$app.image.tag = \"$TAG\"" "$f"
-            done
-          done
-          git diff --stat
-
-      - name: Commit and Push
-        env:
-          SOURCE: ${{ github.server_url }}/${{ github.repository }}/commit/${{ github.sha }}
-        run: |
-          git diff --quiet && { echo "변경 없음"; exit 0; }
           git config user.name "doloop-k8s-bot[bot]"
           git config user.email "doloop-k8s-bot[bot]@users.noreply.github.com"
-          git commit -am "chore(image): petclinic $TAG" -m "source: $SOURCE"
-          # 그 사이 dev 가 바뀌었으면 다시 받아서 올린다
+
+      # prod: main 에서 deploy/{앱}-{태그} 브랜치를 만들고 main 으로 PR 을 연다
+      - name: Create Pull Request (prod)
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+        run: |
+          for f in $PROD_VALUES; do
+            [ -f "$f" ] || { echo "::warning::$f 없음, 건너뜀"; continue; }
+            yq -i ".${APP}.image.tag = \"${TAG}\"" "$f"
+          done
+          git diff
+
+          # 같은 태그로 다시 실행되면 변경이 없으므로 PR 을 만들지 않는다
+          if git diff --quiet; then
+            echo "main 의 ${APP} 이미지 태그가 이미 ${TAG} 이다"
+            exit 0
+          fi
+
+          BRANCH="deploy/${APP}-${TAG}"
+          # 재실행이면 브랜치가 이미 있다. 같은 커밋 SHA 라 내용도 같으므로 push 를 건너뛴다
+          if git ls-remote --exit-code --heads origin "$BRANCH" > /dev/null; then
+            echo "브랜치 $BRANCH 가 이미 있다"
+          else
+            git switch -c "$BRANCH"
+            git commit -am "deploy: ${APP} 이미지 ${TAG}" -m "source: ${SOURCE}"
+            git push origin "$BRANCH"
+          fi
+
+          if [ -n "$(gh pr list -R "$K8S_REPO" --head "$BRANCH" --state open --json number --jq '.[].number')" ]; then
+            echo "PR 이 이미 열려 있다"
+            exit 0
+          fi
+          gh pr create -R "$K8S_REPO" --base main --head "$BRANCH" \
+            --title "deploy: ${APP} 이미지 ${TAG}" \
+            --body "app build(${SOURCE})가 push 한 이미지로 \`.${APP}.image.tag\` 를 \`${TAG}\` 로 바꾼다 (${PROD_VALUES}). 병합하면 Argo CD 가 배포한다."
+
+      # dev: dev 브랜치에 바로 커밋한다. web · was 작업이 동시에 push 하므로 거절되면 다시 받아서 올린다
+      - name: Commit to dev (dev site)
+        run: |
+          # 앞 단계에서 커밋하지 않은 변경(재실행 등)을 버리고 dev 로 옮긴다
+          git reset --hard
+          git switch -C dev origin/dev
+          for f in $DEV_VALUES; do
+            [ -f "$f" ] || { echo "::warning::$f 없음, 건너뜀"; continue; }
+            yq -i ".${APP}.image.tag = \"${TAG}\"" "$f"
+          done
+          git diff --quiet && { echo "dev 의 ${APP} 이미지 태그가 이미 ${TAG} 이다"; exit 0; }
+          git commit -am "deploy(dev): ${APP} 이미지 ${TAG}" -m "source: ${SOURCE}"
           for i in 1 2 3; do
             git push origin HEAD:dev && exit 0
             git pull --rebase origin dev

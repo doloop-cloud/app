@@ -23,19 +23,21 @@ feat/<작업> ──push──▶ dev ──PR──▶ main ──병합──�
    빌드 검증            빌드 검증   빌드 검증                 └─▶ ACR (한국)  <IMAGE_PREFIX>-web:<sha7>
                                    (누구나 병합)                        │
                                                                         ▼
-                                              k8s 저장소 dev 브랜치에 태그 커밋 (bump-k8s)
-                                                                        │
-                                              k8s dev → main PR 병합 → Argo CD 배포    
+                                         manifest (앱마다) ─┬─▶ k8s main 으로 태그 변경 PR (deploy/<앱>-<sha7>)
+                                                            │      사람이 diff 확인 · 병합 → Argo CD 가 prod 배포
+                                                            └─▶ k8s dev 에 태그 커밋 → Argo CD 가 dev(petclinic-dev) 배포
 ```
 
 | 이벤트 | 하는 일 | 자격 증명 |
 |---|---|---|
 | `feat/**` · `dev` push, PR(→dev, →main) | `docker build` 만 (push 없음) | 없음 |
-| main push(병합) · 수동 | 빌드 → ECR · ACR push → k8s dev 에 태그 커밋 | environment `release` |
+| main push(병합) · 수동 | 빌드 → ECR · ACR push (수동 실행은 여기까지) | environment `release` |
+| main push(병합) | 앱마다 k8s main 으로 태그 변경 PR, k8s dev 에 태그 커밋 (manifest) | GitHub App 토큰 |
 
 - 태그는 커밋 SHA 7자리다. ECR · ACR 저장소를 IMMUTABLE 로 두면 같은 태그를 덮어쓸 수 없다.
 - 이미지는 한 번 빌드해서 두 레지스트리에 같은 다이제스트로 올린다. Azure(AKS)와 AWS(EKS)가 같은 이미지를 실행한다.
-- 배포도 PR 을 거친다. 이미지 태그는 k8s 저장소 **dev** 에 커밋되고, k8s 의 dev → main PR 이 병합되어야 Argo CD 가 반영한다.
+- 배포도 PR 을 거친다. 봇이 앱마다 k8s 저장소 **main** 으로 태그 변경 PR 을 열고, 그 PR 을 병합하는 것이 prod 배포 승인이다. 되돌릴 때는 그 PR 을 revert 한다.
+- dev 사이트(`values-azure-dev.yaml`, k8s dev 브랜치를 따라감)는 PR 없이 dev 에 바로 커밋되어 먼저 배포된다.
 
 ## 3. GitHub 설정
 
@@ -45,7 +47,7 @@ feat/<작업> ──push──▶ dev ──PR──▶ main ──병합──�
 | Variable | `AZURE_TENANT_ID` · `AZURE_SUBSCRIPTION_ID` | |
 | Variable | `ACR_NAME` | ACR 이름(`<ACR_NAME>.azurecr.io`) |
 | Variable | `IMAGE_PREFIX` | `petclinic` → 저장소 `petclinic-web` · `petclinic-was` |
-| Variable | `K8S_BOT_APP_ID` | k8s 저장소에 쓰기 권한이 있는 GitHub App ID. 비워두면 bump-k8s 를 건너뛴다 |
+| Variable | `K8S_BOT_APP_ID` | k8s 저장소에 설치한 GitHub App ID (권한: Contents · Pull requests 읽기/쓰기). 비워두면 manifest 를 건너뛴다 |
 | Secret | `K8S_BOT_PRIVATE_KEY` | 위 GitHub App 의 private key |
 | Environment `release` (배포 브랜치 `main` 만) | `AWS_ROLE_ARN` · `AZURE_CLIENT_ID` | infra global 이 만든 이미지 push 용 역할 · 관리 ID |
 
