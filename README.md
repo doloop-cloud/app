@@ -34,6 +34,7 @@ feat/<작업> ──push──▶ dev ──PR──▶ main ──병합──�
 | main push(병합) · 수동 | 빌드 → ECR · ACR push (수동 실행은 여기까지) | environment `release` |
 | main push(병합) | 앱마다 k8s main 으로 태그 변경 PR, k8s dev 에 태그 커밋 (manifest) | GitHub App 토큰 |
 
+- 바뀐 앱만 빌드한다. `web/` 이 바뀌면 web 만, `was/` 가 바뀌면 was 만 빌드 · push · PR 한다. 소스가 같아도 digest 는 빌드마다 달라지므로(created · revision 라벨) 빌드 자체를 건너뛰어 불필요한 배포를 막는다. `app.build.yml` 만 바뀌면 PR · dev 에서는 모든 앱을 빌드해 검증하고, main 에서는 빌드하지 않는다. 수동 실행은 모든 앱을 빌드 · push 한다
 - 태그는 커밋 SHA 7자리다. ECR · ACR 저장소를 IMMUTABLE 로 두면 같은 태그를 덮어쓸 수 없다.
 - 이미지는 한 번 빌드해서 두 레지스트리에 같은 다이제스트로 올린다. Azure(AKS)와 AWS(EKS)가 같은 이미지를 실행한다.
 - 배포도 PR 을 거친다. 봇이 앱마다 k8s 저장소 **main** 으로 태그 변경 PR 을 열고, 그 PR 을 병합하는 것이 prod 배포 승인이다. 되돌릴 때는 그 PR 을 revert 한다.
